@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Jogo 3D Mobile V3</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: sans-serif; touch-action: none; background: #000; }
+        
+        /* Menu */
+        #menu {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); color: white;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 20; text-align: center;
+        }
+        button { padding: 12px 30px; font-size: 18px; background: #27ae60; color: white; border: none; border-radius: 8px; }
+
+        /* Controles menores */
+        .ui-overlay { position: absolute; bottom: 20px; width: 100%; pointer-events: none; z-index: 10; display: flex; justify-content: space-between; padding: 0 20px; box-sizing: border-box; }
+        
+        .move-controls { display: grid; grid-template-columns: repeat(3, 45px); grid-template-rows: repeat(2, 45px); gap: 5px; pointer-events: auto; }
+        
+        .btn {
+            width: 45px; height: 45px; background: rgba(255,255,255,0.15);
+            border: 1px solid rgba(255,255,255,0.3); border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            color: white; font-size: 14px; user-select: none; pointer-events: auto;
+        }
+        .btn:active { background: rgba(255,255,255,0.4); }
+        
+        #btnJump { width: 60px; height: 60px; border-radius: 50%; background: rgba(231, 76, 60, 0.4); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1>JOGO 3D V3</h1>
+        <p>Arraste na tela para VIRAR A CÂMERA<br>Use os botões pequenos para ANDAR</p>
+        <button onclick="startGame()">COMEÇAR</button>
+    </div>
+
+    <div class="ui-overlay">
+        <div class="move-controls">
+            <div></div><div class="btn" id="btnFwd">↑</div><div></div>
+            <div class="btn" id="btnLeft">←</div><div class="btn" id="btnBwd">↓</div><div class="btn" id="btnRight">→</div>
+        </div>
+        <div class="btn" id="btnJump">PULO</div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer, player;
+        let move = { fwd: false, bwd: false, lft: false, rgt: false };
+        let velocityY = 0, isJumping = false;
+        
+        // Variáveis para rotação da câmera
+        let lon = 0, lat = 0;
+        let phi = 0, theta = 0;
+        let touchX, touchY;
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a1a);
+            scene.fog = new THREE.Fog(0x0a0a1a, 5, 40);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            const light = new THREE.HemisphereLight(0xeeeeff, 0x444466, 1.5);
+            scene.add(light);
+
+            // Chão infinito com grade
+            const grid = new THREE.GridHelper(200, 100, 0x4444ff, 0x222222);
+            scene.add(grid);
+
+            player = new THREE.Group();
+            player.position.y = 1.6;
+            scene.add(player);
+            // A câmera agora é filha de um objeto que rotacionamos
+            player.add(camera);
+
+            setupControls();
+            animate();
+        }
+
+        function setupControls() {
+            // Movimentação
+            const bind = (id, prop) => {
+                const el = document.getElementById(id);
+                el.ontouchstart = (e) => { e.preventDefault(); move[prop] = true; };
+                el.ontouchend = () => move[prop] = false;
+            };
+            bind('btnFwd', 'fwd'); bind('btnBwd', 'bwd');
+            bind('btnLeft', 'lft'); bind('btnRight', 'rgt');
+
+            document.getElementById('btnJump').ontouchstart = (e) => {
+                if (!isJumping) { velocityY = 0.15; isJumping = true; }
+            };
+
+            // Touch para girar a câmera
+            document.addEventListener('touchstart', (e) => {
+                if(e.target.classList.contains('btn')) return;
+                touchX = e.touches[0].pageX;
+                touchY = e.touches[0].pageY;
+            }, {passive: false});
+
+            document.addEventListener('touchmove', (e) => {
+                if(e.target.classList.contains('btn')) return;
+                let dx = e.touches[0].pageX - touchX;
+                let dy = e.touches[0].pageY - touchY;
+                touchX = e.touches[0].pageX;
+                touchY = e.touches[0].pageY;
+
+                lon -= dx * 0.3; // Sensibilidade horizontal
+                lat -= dy * 0.3; // Sensibilidade vertical
+                lat = Math.max(-85, Math.min(85, lat)); // Limitar olhar para cima/baixo
+            }, {passive: false});
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Aplicar rotação à câmera
+            phi = THREE.MathUtils.degToRad(90 - lat);
+            theta = THREE.MathUtils.degToRad(lon);
+
+            const target = new THREE.Vector3();
+            target.setFromSphericalCoords(1, phi, theta);
+            camera.lookAt(player.position.clone().add(target));
+
+            // Movimentação baseada na direção que a câmera olha
+            const speed = 0.1;
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction);
+            direction.y = 0; // Manter no plano
+            direction.normalize();
+
+            const side = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
+
+            if (move.fwd) player.position.addScaledVector(direction, speed);
+            if (move.bwd) player.position.addScaledVector(direction, -speed);
+            if (move.lft) player.position.addScaledVector(side, speed);
+            if (move.rgt) player.position.addScaledVector(side, -speed);
+
+            // Pulo e Gravidade
+            player.position.y += velocityY;
+            if (player.position.y > 1.6) { velocityY -= 0.008; } 
+            else { player.position.y = 1.6; velocityY = 0; isJumping = false; }
+
+            renderer.render(scene, camera);
+        }
+
+        window.startGame = () => {
+            document.getElementById('menu').style.display = 'none';
+            init();
+        };
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
